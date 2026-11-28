@@ -35,7 +35,13 @@ function onNetlify(): boolean {
 }
 
 class BlobsKV implements KV {
-  private store = getStore({ name: STORE_NAME, consistency: "strong" });
+  // getStore() copies the Blobs token from the current request's context, and
+  // Netlify rotates that token. A store kept for the life of a warm function
+  // keeps the first token and fails with "Token expired" a few hours later, so
+  // build a fresh one for every call (it's cheap: no network until you use it).
+  private get store() {
+    return getStore({ name: STORE_NAME, consistency: "strong" });
+  }
 
   async get<T>(key: string): Promise<Entry<T> | null> {
     const entry = await this.store.getWithMetadata(key, { type: "json" });
