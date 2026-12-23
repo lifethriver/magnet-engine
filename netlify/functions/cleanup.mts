@@ -1,6 +1,6 @@
 /**
  * Netlify scheduled function, once a day: deletes reports older than the
- * owner's keepReportsDays setting (and the lead details stored on them), old
+ * owner's keepReportsDays setting (and the lead details and reading records stored with them), old
  * rate-limit counters, and stale URL pointers.
  */
 import { kv } from "../../src/lib/store";
@@ -13,7 +13,7 @@ const cleanup = async (): Promise<void> => {
   const reportCutoff = Date.now() - keepDays * 86_400_000;
 
   // Ids start with the creation time in base 36, so the age is in the key itself.
-  for (const prefix of ["report/", "lead/"]) {
+  for (const prefix of ["report/", "lead/", "engagement/"]) {
     for (const key of await store.list(prefix)) {
       const createdAt = parseInt(key.slice(prefix.length, prefix.length + 8), 36);
       if (Number.isFinite(createdAt) && createdAt < reportCutoff) await store.delete(key);

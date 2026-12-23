@@ -37,7 +37,7 @@ export function ReportView({ settings, record, path }: { settings: Settings; rec
 
       {settings.wording.closing && <p className="mt-10 text-lg leading-relaxed">{settings.wording.closing}</p>}
 
-      <section className="mt-10 rounded-2xl bg-brand p-7 text-brand-ink print-hidden">
+      <section data-track-section="button" className="mt-10 rounded-2xl bg-brand p-7 text-brand-ink print-hidden">
         {settings.cta.heading && <h2 className="text-2xl font-bold">{settings.cta.heading}</h2>}
         {settings.cta.text && <p className="mt-3 text-base leading-relaxed opacity-95">{settings.cta.text}</p>}
         <div className="mt-6">
@@ -46,13 +46,15 @@ export function ReportView({ settings, record, path }: { settings: Settings; rec
         {settings.cta.secondaryButtonText && settings.cta.secondaryUrl && (
           <div className="mt-6 border-t border-white/20 pt-5">
             {settings.cta.secondaryText && <p className="text-sm opacity-90">{settings.cta.secondaryText}</p>}
-            <a
-              href={settings.cta.secondaryUrl}
-              {...(settings.cta.secondaryUrl.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-              className="mt-3 inline-block rounded-lg border border-current px-5 py-2.5 text-sm font-semibold transition hover:opacity-80"
-            >
-              {settings.cta.secondaryButtonText}
-            </a>
+            <div className="mt-3">
+              <CtaButton
+                href={settings.cta.secondaryUrl}
+                label={settings.cta.secondaryButtonText}
+                reportPath={path}
+                button="second"
+                className="inline-block rounded-lg border border-current px-5 py-2.5 text-sm font-semibold transition hover:opacity-80"
+              />
+            </div>
           </div>
         )}
       </section>
@@ -62,7 +64,7 @@ export function ReportView({ settings, record, path }: { settings: Settings; rec
 
 function SectionBlock({ section, number }: { section: WrittenSection; number: number }) {
   return (
-    <section className="rounded-2xl border border-line p-6">
+    <section data-track-section={number} className="rounded-2xl border border-line p-6">
       <div className="flex items-baseline gap-3">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-soft text-sm font-bold text-brand">{number}</span>
         <h2 className="text-xl font-bold">{section.title}</h2>

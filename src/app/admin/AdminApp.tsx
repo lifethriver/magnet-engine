@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { markOwnerBrowser } from "@/lib/reading-client";
 
 const PASSWORD_KEY = "magnet_admin_password";
 const INPUT = "w-full rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-900 outline-none focus:border-zinc-900";
@@ -80,6 +81,8 @@ export function AdminApp() {
       const res = await api<Session & { error?: string }>("/api/admin/session");
       if (cancelled) return;
       if (res.ok) {
+        // Reports opened from this browser are the owner's, so they never count as reads.
+        markOwnerBrowser();
         setSession(res.data);
         setLoginError(null);
       } else {
@@ -293,6 +296,7 @@ function BuildTab({ api, configured }: { api: Api; configured: boolean }) {
   const [website, setWebsite] = useState("");
   const [youtube, setYoutube] = useState("");
   const [searchFor, setSearchFor] = useState("");
+  const [email, setEmail] = useState("");
   const [results, setResults] = useState<{ input: string; link?: string; error?: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -304,7 +308,7 @@ function BuildTab({ api, configured }: { api: Api; configured: boolean }) {
     setError(null);
     const res = await api<{ results?: typeof results; error?: string }>("/api/admin/reports", {
       method: "POST",
-      body: JSON.stringify({ links: lines(links), notes: notes.filter((n) => n.trim()), observed: noteLines(observed), internal: noteLines(internal), website: website.trim(), youtube: youtube.trim(), searchFor: searchFor.trim() }),
+      body: JSON.stringify({ links: lines(links), notes: notes.filter((n) => n.trim()), observed: noteLines(observed), internal: noteLines(internal), website: website.trim(), youtube: youtube.trim(), searchFor: searchFor.trim(), email: email.trim() }),
     });
     setBusy(false);
     if (!res.ok) {
@@ -321,6 +325,14 @@ function BuildTab({ api, configured }: { api: Api; configured: boolean }) {
         Paste one prospect link per line (up to 10). Each report builds in about a minute; check it on the Reports tab, then send the link. People who open these links never see an opt-in form.
       </p>
       <textarea className={`${INPUT} mt-4 h-36 font-mono text-xs`} value={links} onChange={(e) => setLinks(e.target.value)} placeholder="One link per line" />
+      <input
+        className={`${INPUT} mt-3`}
+        type="email"
+        value={email}
+        maxLength={254}
+        onChange={(e) => setEmail(e.target.value)}
+        placeholder="Their email (optional, one prospect only): lets reading events reach their CRM contact"
+      />
       <details className="mt-4 rounded-lg border border-zinc-200 bg-white p-4">
         <summary className="cursor-pointer text-sm font-semibold">Point it at their website, YouTube channel or Google search (optional, one prospect only)</summary>
         <p className="mt-2 text-sm text-zinc-600">The report follows the links it finds on their page by itself. Add these only when their profile doesn&apos;t link them.</p>
@@ -410,12 +422,51 @@ interface ReportRow {
   name: string | null;
   notes: number;
   createdAt: string;
+  email?: string | null;
   viewedAt: string | null;
   ctaClickedAt: string | null;
+  reading?: Reading | null;
   error: string | null;
   costs: { apifyUsd: number | null; aiUsd: number | null; seconds: number | null } | null;
   checks?: { deadLinks: string[]; insecureSite: string | null; google: { query: string; theirs: number; total: number; unreliable: boolean } | null } | null;
 }
+
+interface Reading {
+  opens: number;
+  latestOpenAt: string | null;
+  activeSeconds: number;
+  lastSection: number;
+  keySection: number | null;
+  keySectionReached: boolean;
+  sawButton: boolean;
+  devices: number;
+  mainClicks: number;
+  secondClicks: number;
+  events: Partial<Record<string, { at: string; status: string }>>;
+}
+
+function duration(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes} min ${seconds % 60}s`;
+}
+
+/** One line on how a report was read, for the Reports tab. */
+function readingLine(r: Reading): string {
+  const parts = [
+    `Opened ${r.opens} time${r.opens === 1 ? "" : "s"}${r.latestOpenAt ? ` (latest ${new Date(r.latestOpenAt).toLocaleString()})` : ""}`,
+    `${duration(r.activeSeconds)} reading`,
+    r.lastSection > 0 ? `got to section ${r.lastSection}` : "no section reached yet",
+  ];
+  if (r.keySection !== null) parts.push(r.keySectionReached ? `saw section ${r.keySection}` : `didn't reach section ${r.keySection}`);
+  parts.push(r.sawButton ? "saw the button" : "didn't reach the button");
+  parts.push(`${r.devices} browser${r.devices === 1 ? "" : "s"}`);
+  if (r.mainClicks > 0) parts.push(`clicked your button ${r.mainClicks}x`);
+  if (r.secondClicks > 0) parts.push(`clicked the second button ${r.secondClicks}x`);
+  return parts.join(" · ");
+}
+
+const EVENT_STATUS: Record<string, string> = { sent: "sent", failed: "webhook failed", sending: "sending", skipped: "not sent" };
 
 const MODE_LABEL: Record<string, string> = { sent: "Sent link", live: "Live page", public: "Public (opt-in)", prefilled: "Pre-filled link" };
 
@@ -481,6 +532,7 @@ function ReportsTab({ api }: { api: Api }) {
           )}
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-600">
             <span>Created {new Date(r.createdAt).toLocaleString()}</span>
+            {r.email && <span>{r.email}</span>}
             <span>{r.viewedAt ? `Opened ${new Date(r.viewedAt).toLocaleString()}` : "Not opened yet"}</span>
             {r.ctaClickedAt && <span className="font-semibold text-emerald-700">Clicked your button</span>}
             {r.costs && (r.costs.apifyUsd !== null || r.costs.aiUsd !== null) && (
@@ -490,8 +542,26 @@ function ReportsTab({ api }: { api: Api }) {
               </span>
             )}
           </div>
+          {r.reading && r.reading.opens > 0 && (
+            <div className="mt-2 text-xs text-zinc-700">
+              <p>{readingLine(r.reading)}</p>
+              {Object.keys(r.reading.events).length > 0 && (
+                <p className="mt-0.5 text-zinc-500">
+                  CRM events:{" "}
+                  {Object.entries(r.reading.events)
+                    .map(([name, e]) => `${name} (${EVENT_STATUS[e?.status ?? ""] ?? e?.status})`)
+                    .join(", ")}
+                </p>
+              )}
+            </div>
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {r.status === "complete" && <CopyText value={r.link} />}
+            {r.status === "complete" && (
+              <a className={GHOST} href={`${r.link}?preview=1`} target="_blank" rel="noopener noreferrer">
+                Preview
+              </a>
+            )}
             <button className={GHOST} onClick={() => act(r.id, "POST")} disabled={r.status === "processing"}>
               Rebuild
             </button>

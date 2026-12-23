@@ -74,7 +74,7 @@ export async function POST(request: Request) {
   if (!daily.ok) return Response.json({ error: LIMIT_MESSAGES[daily.reason] }, { status: 429 });
 
   const mode: ReportMode = signed ? "prefilled" : settings.publicMode.optIn ? "public" : "live";
-  const record = await createReport({ mode, source: settings.source.type, url });
+  const record = await createReport({ mode, source: settings.source.type, url, contactEmail: lead?.email ?? null });
   await rememberUrl(record, savedAt);
   await startReport(record.id, origin);
   const path = reportPath(record);

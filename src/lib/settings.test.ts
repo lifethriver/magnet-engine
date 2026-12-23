@@ -27,7 +27,7 @@ describe("parseSettings", () => {
     if (!parsed.ok) throw new Error("example should parse");
     expect(parsed.settings.limits.perVisitorPerDay).toBe(3);
     expect(parsed.settings.sections[0].style).toBe("paragraph");
-    expect(parsed.settings.tracking).toEqual({});
+    expect(parsed.settings.tracking).toEqual({ engagedSeconds: 120 });
   });
 
   it("explains a missing setting by name", () => {

@@ -33,6 +33,8 @@ export interface ReportRecord {
   internal?: string[];
   /** Website / YouTube the owner supplied so the engine needn't find them (optional, older records lack it). */
   hints?: EvidenceHints;
+  /** The reader's email, when the owner gave it or they opted in. Only used to label reading events for the owner's CRM. */
+  contactEmail?: string;
   createdAt: string;
   updatedAt: string;
   leaseUntil: number | null;
@@ -69,6 +71,7 @@ export async function createReport(input: {
   observed?: string[];
   internal?: string[];
   hints?: EvidenceHints;
+  contactEmail?: string | null;
 }): Promise<ReportRecord> {
   const now = new Date().toISOString();
   const record: ReportRecord = {
@@ -83,6 +86,7 @@ export async function createReport(input: {
     ...(input.observed?.length ? { observed: input.observed } : {}),
     ...(input.internal?.length ? { internal: input.internal } : {}),
     ...(input.hints && (input.hints.website || input.hints.youtube || input.hints.searchFor) ? { hints: input.hints } : {}),
+    ...(input.contactEmail ? { contactEmail: input.contactEmail } : {}),
     createdAt: now,
     updatedAt: now,
     leaseUntil: null,
@@ -117,7 +121,9 @@ export async function updateReport(id: string, fn: (record: ReportRecord) => Rep
 }
 
 export async function deleteReport(id: string): Promise<void> {
-  if (ID.test(id)) await kv().delete(reportKey(id));
+  if (!ID.test(id)) return;
+  await kv().delete(reportKey(id));
+  await kv().delete(`engagement/${id}`);
 }
 
 export async function listReports(limit = 100): Promise<ReportRecord[]> {

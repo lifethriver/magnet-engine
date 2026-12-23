@@ -126,8 +126,17 @@ export const SettingsSchema = z.strictObject({
     .strictObject({
       metaPixelId: z.string().trim().regex(/^\d{5,20}$/, "must be the number from Meta Events Manager, digits only").optional(),
       gtmId: z.string().trim().regex(/^GTM-[A-Z0-9]{4,12}$/, "must look like GTM-ABC1234").optional(),
+      /**
+       * Optional: where reading moments go (a GoHighLevel inbound webhook, Zapier, Make).
+       * Five events, each sent at most once per report, only for reports that know the reader's email.
+       */
+      readingWebhookUrl: httpsUrl.optional(),
+      /** "engaged" fires once a report has this many seconds of active reading... */
+      engagedSeconds: z.number().int().min(30).max(1800).default(120),
+      /** ...or when this section comes into view (1 = the first). Default: the first "steps" section. */
+      keySection: z.number().int().min(1).max(6).optional(),
     })
-    .default({}),
+    .default({ engagedSeconds: 120 }),
   publicMode: z
     .strictObject({
       optIn: z.boolean().default(false),
@@ -293,6 +302,12 @@ function collectWarnings(settings: Settings): string[] {
   }
   if (settings.google.enabled) {
     warnings.push("The Google search adds under 1 cent per report on Apify and up to a minute of build time. Check that section before you send a report: now and then a search comes back with other businesses' results.");
+  }
+  if (settings.tracking.keySection && settings.tracking.keySection > settings.sections.length) {
+    warnings.push(`tracking.keySection is ${settings.tracking.keySection}, but there are only ${settings.sections.length} sections, so "engaged" will only fire on reading time.`);
+  }
+  if (settings.tracking.readingWebhookUrl) {
+    warnings.push("Reading events go to your readingWebhookUrl only for reports that know the reader's email (built with an email, or from the opt-in form).");
   }
   return warnings;
 }

@@ -1,11 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { after } from "next/server";
 import { BrandBar, Footer } from "@/components/BrandBar";
 import { BuildingView } from "@/components/BuildingView";
-import { ViewedPing } from "@/components/CtaButton";
+import { ReadingTracker } from "@/components/CtaButton";
 import { ReportView } from "@/components/ReportView";
-import { expireIfStale, getReportByLink, publicErrorMessage, reportPath, updateReport } from "@/lib/reports";
+import { expireIfStale, getReportByLink, publicErrorMessage, reportPath } from "@/lib/reports";
 import { loadSettings } from "@/lib/settings-store";
 
 export const dynamic = "force-dynamic";
@@ -22,12 +21,10 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
 
   let body: React.ReactNode;
   if (record.status === "complete" && record.result) {
-    if (!record.viewedAt) {
-      after(() => updateReport(record.id, (current) => (current.viewedAt ? undefined : { ...current, viewedAt: new Date().toISOString() })));
-    }
+    // Opens are recorded by ReadingTracker after 5 seconds of real reading, so email scanners and the owner's own visits don't count.
     body = (
       <>
-        <ViewedPing />
+        <ReadingTracker reportPath={path} />
         <ReportView settings={settings} record={record} path={path} />
       </>
     );

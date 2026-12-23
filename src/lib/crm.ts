@@ -32,6 +32,12 @@ export async function sendLead(webhookUrl: string, payload: LeadPayload): Promis
 
 const EMAIL = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}$/;
 
+/** A plain, lower-cased email address, or null. */
+export function cleanEmail(input: unknown): string | null {
+  const email = typeof input === "string" ? input.trim().toLowerCase().slice(0, 254) : "";
+  return EMAIL.test(email) ? email : null;
+}
+
 export function cleanLead(input: { firstName?: unknown; email?: unknown }): { firstName: string; email: string } | null {
   const firstName = typeof input.firstName === "string" ? input.firstName.replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 50) : "";
   const email = typeof input.email === "string" ? input.email.trim().toLowerCase().slice(0, 254) : "";

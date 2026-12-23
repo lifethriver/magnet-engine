@@ -1,4 +1,5 @@
 import { adminGuard } from "@/lib/admin-guard";
+import { cleanEmail } from "@/lib/crm";
 import { readNoteKinds } from "@/lib/note-input";
 import { deleteReport, getReport, updateReport, type ReportRecord } from "@/lib/reports";
 import { normalizeWebsite, normalizeYouTube } from "@/lib/source-urls";
@@ -12,7 +13,7 @@ type Params = { params: Promise<{ id: string }> };
 /**
  * { action: "rebuild" } builds the same link again with the current settings.
  * Optional on rebuild, each replaces what the report had when sent (omit to keep):
- * notes / observed / internal (lists of strings, [] clears), website / youtube / searchFor ("" clears).
+ * notes / observed / internal (lists of strings, [] clears), website / youtube / searchFor / email ("" clears).
  */
 export async function POST(request: Request, { params }: Params) {
   const denied = await adminGuard(request);
@@ -20,7 +21,7 @@ export async function POST(request: Request, { params }: Params) {
   const { id } = await params;
   const record = await getReport(id);
   if (!record) return Response.json({ error: "Not found." }, { status: 404 });
-  const body = (await request.json().catch(() => ({}))) as { action?: string; notes?: unknown; observed?: unknown; internal?: unknown; website?: unknown; youtube?: unknown; searchFor?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { action?: string; notes?: unknown; observed?: unknown; internal?: unknown; website?: unknown; youtube?: unknown; searchFor?: unknown; email?: unknown };
   if (body.action !== "rebuild") return Response.json({ error: "Unknown action." }, { status: 400 });
   if (record.status === "processing" && record.leaseUntil && record.leaseUntil > Date.now()) {
     return Response.json({ error: "It's still building." }, { status: 409 });
@@ -40,6 +41,11 @@ export async function POST(request: Request, { params }: Params) {
   }
   if (typeof body.searchFor === "string") hints.searchFor = body.searchFor.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120) || null;
   if (typeof body.website === "string" || typeof body.youtube === "string" || typeof body.searchFor === "string") changes.hints = hints;
+  if (typeof body.email === "string") {
+    const email = body.email.trim() ? cleanEmail(body.email) : null;
+    if (body.email.trim() && !email) return Response.json({ error: "That email address doesn't look right." }, { status: 400 });
+    changes.contactEmail = email ?? undefined;
+  }
 
   await updateReport(id, (current) => ({
     ...current,

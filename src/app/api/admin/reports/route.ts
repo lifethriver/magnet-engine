@@ -1,4 +1,6 @@
 import { adminGuard } from "@/lib/admin-guard";
+import { cleanEmail } from "@/lib/crm";
+import { getEngagement, keySectionFor, summarize } from "@/lib/engagement";
 import { readNoteKinds } from "@/lib/note-input";
 import { createReport, expireIfStale, listReports, noteCount, ownerErrorMessage, reportPath } from "@/lib/reports";
 import { loadSettings } from "@/lib/settings-store";
@@ -15,8 +17,11 @@ export async function GET(request: Request) {
   if (denied) return denied;
   const origin = requestOrigin(request);
   const records = await Promise.all((await listReports(100)).map(expireIfStale));
+  const loaded = await loadSettings();
+  const keySection = loaded ? keySectionFor(loaded.settings.sections, loaded.settings.tracking.keySection) : null;
+  const readings = await Promise.all(records.map((r) => (r.status === "complete" ? getEngagement(r.id).catch(() => null) : null)));
   return Response.json({
-    reports: records.map((r) => ({
+    reports: records.map((r, index) => ({
       id: r.id,
       link: `${origin}${reportPath(r)}`,
       mode: r.mode,
@@ -27,8 +32,17 @@ export async function GET(request: Request) {
       name: r.result?.subjectName ?? null,
       notes: noteCount(r),
       createdAt: r.createdAt,
+      email: r.contactEmail ?? null,
       viewedAt: r.viewedAt,
       ctaClickedAt: r.ctaClickedAt,
+      // How they read it (real reads only: no scanners, no owner visits) and which reading events went to the CRM.
+      reading: readings[index]
+        ? {
+            ...summarize(readings[index], keySection),
+            keySection,
+            events: readings[index].events,
+          }
+        : null,
       error: r.status === "failed" ? ownerErrorMessage(r.errorCode) : null,
       // What to look at before sending: broken links and the Google read (searches sometimes come back with strangers' results).
       checks: r.result
@@ -44,7 +58,8 @@ export async function GET(request: Request) {
 }
 
 /**
- * Pre-built ("sent") reports: { links: string[], notes?, observed?, internal?, website?, youtube? }.
+ * Pre-built ("sent") reports: { links: string[], email?, notes?, observed?, internal?, website?, youtube?, searchFor? }.
+ * email = the prospect's email, so reading events reach the right CRM contact (one link only).
  * notes = the prospect's own words; observed = what the owner noticed (told as
  * our finding); internal = context for the writer only. Each belongs to one
  * person, so they only apply when one link is built at a time.
@@ -56,7 +71,7 @@ export async function POST(request: Request) {
   if (!loaded) return Response.json({ error: "Save your settings first." }, { status: 409 });
   const { settings } = loaded;
 
-  const body = (await request.json().catch(() => ({}))) as { links?: unknown; notes?: unknown; observed?: unknown; internal?: unknown; website?: unknown; youtube?: unknown; searchFor?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { links?: unknown; email?: unknown; notes?: unknown; observed?: unknown; internal?: unknown; website?: unknown; youtube?: unknown; searchFor?: unknown };
   const links = (Array.isArray(body.links) ? body.links : [])
     .filter((link): link is string => typeof link === "string")
     .map((link) => link.trim())
@@ -69,6 +84,10 @@ export async function POST(request: Request) {
   if (notes.length + observed.length + internal.length > 0 && links.length > 1) {
     return Response.json({ error: "Conversation notes belong to one person, so build one link at a time when you add notes." }, { status: 400 });
   }
+  const rawEmail = typeof body.email === "string" ? body.email.trim() : "";
+  const contactEmail = rawEmail ? cleanEmail(rawEmail) : null;
+  if (rawEmail && !contactEmail) return Response.json({ error: "That email address doesn't look right." }, { status: 400 });
+  if (contactEmail && links.length > 1) return Response.json({ error: "An email belongs to one person, so build one link at a time when you add it." }, { status: 400 });
   // Optional help for one prospect: their website and YouTube channel, when the profile doesn't link them.
   const hints: { website?: string; youtube?: string; searchFor?: string } = {};
   const searchFor = typeof body.searchFor === "string" ? body.searchFor.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120) : "";
@@ -96,7 +115,7 @@ export async function POST(request: Request) {
       results.push({ input, error: err instanceof Error ? err.message : "Check this link." });
       continue;
     }
-    const record = await createReport({ mode: "sent", source: settings.source.type, url, notes, observed, internal, hints });
+    const record = await createReport({ mode: "sent", source: settings.source.type, url, notes, observed, internal, hints, contactEmail });
     await startReport(record.id, origin);
     results.push({ input, link: `${origin}${reportPath(record)}` });
   }
