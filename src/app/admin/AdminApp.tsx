@@ -278,11 +278,21 @@ function lines(value: string): string[] {
     .filter(Boolean);
 }
 
+function noteLines(value: string): string[] {
+  return value
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
 function BuildTab({ api, configured }: { api: Api; configured: boolean }) {
   const [links, setLinks] = useState("");
   const [notes, setNotes] = useState(["", "", ""]);
+  const [observed, setObserved] = useState("");
+  const [internal, setInternal] = useState("");
   const [website, setWebsite] = useState("");
   const [youtube, setYoutube] = useState("");
+  const [searchFor, setSearchFor] = useState("");
   const [results, setResults] = useState<{ input: string; link?: string; error?: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -294,7 +304,7 @@ function BuildTab({ api, configured }: { api: Api; configured: boolean }) {
     setError(null);
     const res = await api<{ results?: typeof results; error?: string }>("/api/admin/reports", {
       method: "POST",
-      body: JSON.stringify({ links: lines(links), notes: notes.filter((n) => n.trim()), website: website.trim(), youtube: youtube.trim() }),
+      body: JSON.stringify({ links: lines(links), notes: notes.filter((n) => n.trim()), observed: noteLines(observed), internal: noteLines(internal), website: website.trim(), youtube: youtube.trim(), searchFor: searchFor.trim() }),
     });
     setBusy(false);
     if (!res.ok) {
@@ -312,16 +322,18 @@ function BuildTab({ api, configured }: { api: Api; configured: boolean }) {
       </p>
       <textarea className={`${INPUT} mt-4 h-36 font-mono text-xs`} value={links} onChange={(e) => setLinks(e.target.value)} placeholder="One link per line" />
       <details className="mt-4 rounded-lg border border-zinc-200 bg-white p-4">
-        <summary className="cursor-pointer text-sm font-semibold">Point it at their website or YouTube channel (optional, one prospect only)</summary>
+        <summary className="cursor-pointer text-sm font-semibold">Point it at their website, YouTube channel or Google search (optional, one prospect only)</summary>
         <p className="mt-2 text-sm text-zinc-600">The report follows the links it finds on their page by itself. Add these only when their profile doesn&apos;t link them.</p>
         <div className="mt-3 space-y-2">
           <input className={INPUT} value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="Their website, e.g. yourbusiness.com" />
           <input className={INPUT} value={youtube} onChange={(e) => setYoutube(e.target.value)} placeholder="Their YouTube channel, e.g. youtube.com/@channel" />
+          <input className={INPUT} value={searchFor} maxLength={120} onChange={(e) => setSearchFor(e.target.value)} placeholder="What to search Google for, e.g. their practice name (only if Google search is on)" />
         </div>
       </details>
       <details className="mt-4 rounded-lg border border-zinc-200 bg-white p-4">
-        <summary className="cursor-pointer text-sm font-semibold">Add notes from a conversation (optional, one prospect only)</summary>
-        <p className="mt-2 text-sm text-zinc-600">Up to 3 short answers this person gave you in a DM or call. The report uses them alongside their public page.</p>
+        <summary className="cursor-pointer text-sm font-semibold">Add notes (optional, one prospect only)</summary>
+        <p className="mt-3 text-sm font-semibold">What they told you</p>
+        <p className="mt-1 text-sm text-zinc-600">Up to 3 short answers this person gave you in a reply, DM or call, in their words. The report may say &ldquo;you mentioned...&rdquo;.</p>
         <div className="mt-3 space-y-2">
           {notes.map((note, index) => (
             <input
@@ -334,6 +346,12 @@ function BuildTab({ api, configured }: { api: Api; configured: boolean }) {
             />
           ))}
         </div>
+        <p className="mt-4 text-sm font-semibold">What you noticed</p>
+        <p className="mt-1 text-sm text-zinc-600">Your own findings about their profile or site, one per line (up to 3). The report tells them as its own finding (&ldquo;When we looked at your booking page...&rdquo;), never as something they said.</p>
+        <textarea className={`${INPUT} mt-2 h-20`} value={observed} maxLength={1600} onChange={(e) => setObserved(e.target.value)} placeholder="e.g. Their booking page asks for a phone call; there's no online booking." />
+        <p className="mt-4 text-sm font-semibold">Context for the writer</p>
+        <p className="mt-1 text-sm text-zinc-600">Background that should shape the advice but never appear in the report, one per line (up to 3).</p>
+        <textarea className={`${INPUT} mt-2 h-20`} value={internal} maxLength={1600} onChange={(e) => setInternal(e.target.value)} placeholder="e.g. Their Instagram is run by an outside agency." />
       </details>
       <button className={`${BUTTON} mt-4`} disabled={busy || !links.trim()} onClick={build}>
         {busy ? "Starting..." : "Build reports"}
@@ -396,6 +414,7 @@ interface ReportRow {
   ctaClickedAt: string | null;
   error: string | null;
   costs: { apifyUsd: number | null; aiUsd: number | null; seconds: number | null } | null;
+  checks?: { deadLinks: string[]; insecureSite: string | null; google: { query: string; theirs: number; total: number; unreliable: boolean } | null } | null;
 }
 
 const MODE_LABEL: Record<string, string> = { sent: "Sent link", live: "Live page", public: "Public (opt-in)", prefilled: "Pre-filled link" };
@@ -442,6 +461,24 @@ function ReportsTab({ api }: { api: Api }) {
           </div>
           <p className="mt-1 break-all font-mono text-xs text-zinc-500">{r.url}</p>
           {r.error && <p className="mt-2 text-red-700">{r.error}</p>}
+          {r.checks && (r.checks.deadLinks.length > 0 || r.checks.insecureSite || r.checks.google) && (
+            <ul className="mt-2 space-y-0.5 text-xs text-amber-800">
+              {r.checks.deadLinks.map((link) => (
+                <li key={link} className="break-all">Broken link they publish: {link} (the report leads with it)</li>
+              ))}
+              {r.checks.insecureSite && <li>Their website loads only without https: {r.checks.insecureSite} (the report leads with it)</li>}
+              {r.checks.google?.unreliable && (
+                <li>
+                  Google &ldquo;{r.checks.google.query}&rdquo; came back with none of their own results, although their website loads, so the search section was left out of this report. Rebuild, or type a more exact phrase (for example the practice name and city) in the Google search box when you build.
+                </li>
+              )}
+              {r.checks.google && !r.checks.google.unreliable && (
+                <li>
+                  Google &ldquo;{r.checks.google.query}&rdquo;: {r.checks.google.theirs} of {r.checks.google.total} results marked as theirs. Open the report and check that section before you send it.
+                </li>
+              )}
+            </ul>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-600">
             <span>Created {new Date(r.createdAt).toLocaleString()}</span>
             <span>{r.viewedAt ? `Opened ${new Date(r.viewedAt).toLocaleString()}` : "Not opened yet"}</span>

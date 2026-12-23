@@ -103,6 +103,25 @@ export const SettingsSchema = z.strictObject({
       textColor: z.string().trim().regex(HEX, "must be a color code like #111111").default("#111111"),
     })
     .default({ primaryColor: "#1557b2", backgroundColor: "#ffffff", textColor: "#111111" }),
+  /**
+   * Optional Google search for the reader's business (or name), shown as its own
+   * section. Off unless enabled; costs under 1 cent per report on the Apify token.
+   */
+  google: z
+    .strictObject({
+      enabled: z.boolean().default(false),
+      country: z
+        .string()
+        .trim()
+        .regex(/^[a-zA-Z]{2}$/, "must be a two-letter country code like us")
+        .transform((v) => v.toLowerCase())
+        .default("us"),
+      title: text(2, 80).default("What people see when they search for you"),
+      intro: optionalText(500),
+      /** Shown after this report section (0 = before the first one). */
+      afterSection: z.number().int().min(0).max(6).default(1),
+    })
+    .default({ enabled: false, country: "us", title: "What people see when they search for you", afterSection: 1 }),
   tracking: z
     .strictObject({
       metaPixelId: z.string().trim().regex(/^\d{5,20}$/, "must be the number from Meta Events Manager, digits only").optional(),
@@ -271,6 +290,9 @@ function collectWarnings(settings: Settings): string[] {
   if (settings.source.type === "linkedin") {
     const perReport = 0.004 + settings.source.linkedinPosts * 0.002;
     warnings.push(`LinkedIn reads cost up to about $${perReport.toFixed(3)} each on Apify (the profile plus up to ${settings.source.linkedinPosts} posts).`);
+  }
+  if (settings.google.enabled) {
+    warnings.push("The Google search adds under 1 cent per report on Apify and up to a minute of build time. Check that section before you send a report: now and then a search comes back with other businesses' results.");
   }
   return warnings;
 }

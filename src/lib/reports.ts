@@ -4,12 +4,14 @@
  * `report/<id>`. The link `/r/<id>/<key>` is the only way to open it.
  */
 import { createHash } from "node:crypto";
+import { readerAddress } from "./address";
 import { AiError, writeReport, type WrittenReport } from "./ai";
 import { kv, mutate } from "./store";
 import type { Settings, SourceType } from "./settings";
 import { loadSettings } from "./settings-store";
 import { apifyCost, SourceError } from "./sources/apify";
 import { gatherEvidence, type EvidenceHints } from "./sources";
+import type { GoogleRead, LinkHealth } from "./sources/types";
 import { newReportId, newReportKey, safeEqual } from "./secrets";
 
 export type ReportMode = "live" | "public" | "prefilled" | "sent";
@@ -23,7 +25,12 @@ export interface ReportRecord {
   phase: "queued" | "reading" | "writing" | "done";
   source: SourceType;
   url: string;
+  /** What the reader told the owner, in their words. The report may say "you mentioned". */
   notes: string[];
+  /** What the owner noticed about the reader; told to them as our finding. Never sent to the browser. */
+  observed?: string[];
+  /** Context for the writer only; never quoted or shown. Never sent to the browser. */
+  internal?: string[];
   /** Website / YouTube the owner supplied so the engine needn't find them (optional, older records lack it). */
   hints?: EvidenceHints;
   createdAt: string;
@@ -32,7 +39,16 @@ export interface ReportRecord {
   leaseToken: string | null;
   attempts: number;
   errorCode: string | null;
-  result: (Omit<WrittenReport, "usage" | "model"> & { subjectName: string | null; thin: boolean }) | null;
+  result:
+    | (Omit<WrittenReport, "usage" | "model" | "searchNote"> & {
+        subjectName: string | null;
+        thin: boolean;
+        /** Older records lack these three. */
+        searchNote?: string | null;
+        search?: GoogleRead | null;
+        linkHealth?: LinkHealth | null;
+      })
+    | null;
   costs: { apifyUsd: number | null; aiUsd: number | null; model: string | null; seconds: number | null } | null;
   ctaClickedAt: string | null;
   viewedAt: string | null;
@@ -50,6 +66,8 @@ export async function createReport(input: {
   source: SourceType;
   url: string;
   notes?: string[];
+  observed?: string[];
+  internal?: string[];
   hints?: EvidenceHints;
 }): Promise<ReportRecord> {
   const now = new Date().toISOString();
@@ -62,7 +80,9 @@ export async function createReport(input: {
     source: input.source,
     url: input.url,
     notes: input.notes ?? [],
-    ...(input.hints && (input.hints.website || input.hints.youtube) ? { hints: input.hints } : {}),
+    ...(input.observed?.length ? { observed: input.observed } : {}),
+    ...(input.internal?.length ? { internal: input.internal } : {}),
+    ...(input.hints && (input.hints.website || input.hints.youtube || input.hints.searchFor) ? { hints: input.hints } : {}),
     createdAt: now,
     updatedAt: now,
     leaseUntil: null,
@@ -126,9 +146,14 @@ export async function findReusable(source: SourceType, url: string, settingsSave
   const pointer = await kv().get<{ id: string }>(`url/${urlHash(source, url, settingsSavedAt)}`);
   if (!pointer) return null;
   const record = await getReport(pointer.data.id);
-  if (!record || record.mode === "sent" || record.notes.length > 0 || record.status === "failed") return null;
+  if (!record || record.mode === "sent" || noteCount(record) > 0 || record.status === "failed") return null;
   if (Date.now() - Date.parse(record.createdAt) > 7 * 86_400_000) return null;
   return record;
+}
+
+/** All notes on a record, of every kind. */
+export function noteCount(record: Pick<ReportRecord, "notes" | "observed" | "internal">): number {
+  return record.notes.length + (record.observed?.length ?? 0) + (record.internal?.length ?? 0);
 }
 
 export async function rememberUrl(record: ReportRecord, settingsSavedAt: string): Promise<void> {
@@ -170,10 +195,10 @@ export async function runReport(id: string, settingsOverride?: Settings): Promis
 
     const evidence = await gatherEvidence(settings, claimed.url, claimed.hints ?? {});
     runIds = evidence.apifyRunIds;
-    if (evidence.strength === "none" && claimed.notes.length === 0) throw new SourceError("nothing_public");
+    if (evidence.strength === "none" && noteCount(claimed) === 0) throw new SourceError("nothing_public");
 
     await updateReport(id, (record) => ({ ...record, phase: "writing", updatedAt: new Date().toISOString() }));
-    const written = await writeReport(settings, evidence, claimed.notes);
+    const written = await writeReport(settings, evidence, { fromProspect: claimed.notes, observed: claimed.observed ?? [], internal: claimed.internal ?? [] });
     if (written.sections.length === 0) throw new AiError("ai_empty");
     const apifyUsd = await apifyCost(runIds);
 
@@ -185,11 +210,14 @@ export async function runReport(id: string, settingsOverride?: Settings): Promis
       errorCode: null,
       updatedAt: new Date().toISOString(),
       result: {
-        readerName: written.readerName,
+        readerName: readerAddress(written.readerName, evidence.subject.name, evidence.subject.headline),
         opening: written.opening,
         sections: written.sections,
         subjectName: evidence.subject.name ?? evidence.subject.handle,
         thin: evidence.strength !== "rich",
+        searchNote: written.searchNote,
+        search: evidence.search ?? null,
+        linkHealth: evidence.linkHealth ?? null,
       },
       costs: { apifyUsd, aiUsd: written.usage.costUsd, model: written.model, seconds: Math.round((Date.now() - started) / 1000) },
     }));

@@ -1,5 +1,6 @@
 import { adminGuard } from "@/lib/admin-guard";
-import { createReport, expireIfStale, listReports, ownerErrorMessage, reportPath } from "@/lib/reports";
+import { readNoteKinds } from "@/lib/note-input";
+import { createReport, expireIfStale, listReports, noteCount, ownerErrorMessage, reportPath } from "@/lib/reports";
 import { loadSettings } from "@/lib/settings-store";
 import { normalizeSourceUrl, normalizeWebsite, normalizeYouTube } from "@/lib/source-urls";
 import { requestOrigin, startReport } from "@/lib/trigger";
@@ -8,8 +9,6 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const MAX_LINKS = 10;
-const MAX_NOTES = 3;
-const MAX_NOTE_CHARS = 500;
 
 export async function GET(request: Request) {
   const denied = await adminGuard(request);
@@ -26,20 +25,29 @@ export async function GET(request: Request) {
       source: r.source,
       url: r.url,
       name: r.result?.subjectName ?? null,
-      notes: r.notes.length,
+      notes: noteCount(r),
       createdAt: r.createdAt,
       viewedAt: r.viewedAt,
       ctaClickedAt: r.ctaClickedAt,
       error: r.status === "failed" ? ownerErrorMessage(r.errorCode) : null,
+      // What to look at before sending: broken links and the Google read (searches sometimes come back with strangers' results).
+      checks: r.result
+        ? {
+            deadLinks: r.result.linkHealth?.dead.map((d) => d.url) ?? [],
+            insecureSite: r.result.linkHealth?.insecureSite ?? null,
+            google: r.result.search ? { query: r.result.search.query, theirs: r.result.search.theirsCount, total: r.result.search.results.length, unreliable: r.result.search.unreliable === true } : null,
+          }
+        : null,
       costs: r.costs,
     })),
   });
 }
 
 /**
- * Pre-built ("sent") reports: { links: string[], notes?: string[] }. Notes are
- * a prospect's own answers from a real conversation, so they only apply when
- * one link is built at a time.
+ * Pre-built ("sent") reports: { links: string[], notes?, observed?, internal?, website?, youtube? }.
+ * notes = the prospect's own words; observed = what the owner noticed (told as
+ * our finding); internal = context for the writer only. Each belongs to one
+ * person, so they only apply when one link is built at a time.
  */
 export async function POST(request: Request) {
   const denied = await adminGuard(request);
@@ -48,24 +56,24 @@ export async function POST(request: Request) {
   if (!loaded) return Response.json({ error: "Save your settings first." }, { status: 409 });
   const { settings } = loaded;
 
-  const body = (await request.json().catch(() => ({}))) as { links?: unknown; notes?: unknown; website?: unknown; youtube?: unknown };
+  const body = (await request.json().catch(() => ({}))) as { links?: unknown; notes?: unknown; observed?: unknown; internal?: unknown; website?: unknown; youtube?: unknown; searchFor?: unknown };
   const links = (Array.isArray(body.links) ? body.links : [])
     .filter((link): link is string => typeof link === "string")
     .map((link) => link.trim())
     .filter(Boolean);
-  const notes = (Array.isArray(body.notes) ? body.notes : [])
-    .filter((note): note is string => typeof note === "string")
-    .map((note) => note.replace(/[\u0000-\u0008\u000b-\u001f]/g, "").trim().slice(0, MAX_NOTE_CHARS))
-    .filter(Boolean);
+  const { notes, observed, internal, error: notesError } = readNoteKinds(body);
 
   if (links.length === 0) return Response.json({ error: "Paste at least one link." }, { status: 400 });
   if (links.length > MAX_LINKS) return Response.json({ error: `Build up to ${MAX_LINKS} at a time.` }, { status: 400 });
-  if (notes.length > MAX_NOTES) return Response.json({ error: `Add up to ${MAX_NOTES} notes.` }, { status: 400 });
-  if (notes.length > 0 && links.length > 1) {
+  if (notesError) return Response.json({ error: notesError }, { status: 400 });
+  if (notes.length + observed.length + internal.length > 0 && links.length > 1) {
     return Response.json({ error: "Conversation notes belong to one person, so build one link at a time when you add notes." }, { status: 400 });
   }
   // Optional help for one prospect: their website and YouTube channel, when the profile doesn't link them.
-  const hints: { website?: string; youtube?: string } = {};
+  const hints: { website?: string; youtube?: string; searchFor?: string } = {};
+  const searchFor = typeof body.searchFor === "string" ? body.searchFor.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120) : "";
+  if (searchFor && links.length > 1) return Response.json({ error: "A Google search phrase belongs to one person, so build one link at a time when you add it." }, { status: 400 });
+  if (searchFor) hints.searchFor = searchFor;
   const websiteHint = typeof body.website === "string" ? body.website.trim() : "";
   const youtubeHint = typeof body.youtube === "string" ? body.youtube.trim() : "";
   if ((websiteHint || youtubeHint) && links.length > 1) {
@@ -88,7 +96,7 @@ export async function POST(request: Request) {
       results.push({ input, error: err instanceof Error ? err.message : "Check this link." });
       continue;
     }
-    const record = await createReport({ mode: "sent", source: settings.source.type, url, notes, hints });
+    const record = await createReport({ mode: "sent", source: settings.source.type, url, notes, observed, internal, hints });
     await startReport(record.id, origin);
     results.push({ input, link: `${origin}${reportPath(record)}` });
   }

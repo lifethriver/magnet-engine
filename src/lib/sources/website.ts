@@ -50,12 +50,13 @@ function attribute(tag: string, name: string): string | null {
  * a huge or malformed page (an unclosed <script>, say) costs linear time
  * instead of the backtracking a regex like <script[\s\S]*?<\/script> can hit.
  */
-export function htmlToText(html: string): { title: string | null; description: string | null; text: string; links: string[] } {
+export function htmlToText(html: string): { title: string | null; description: string | null; siteName: string | null; text: string; links: string[] } {
   const lower = html.toLowerCase();
   const out: string[] = [];
   const links: string[] = [];
   let title: string | null = null;
   let description: string | null = null;
+  let siteName: string | null = null;
   let i = 0;
   while (i < html.length) {
     const open = html.indexOf("<", i);
@@ -98,10 +99,11 @@ export function htmlToText(html: string): { title: string | null; description: s
       }
       continue;
     }
-    if (!closing && name === "meta" && description === null) {
+    if (!closing && name === "meta" && (description === null || siteName === null)) {
       const key = (attribute(tag, "name") ?? attribute(tag, "property") ?? "").toLowerCase();
       const content = attribute(tag, "content");
-      if ((key === "description" || key === "og:description") && content && content.length >= 10) description = content.slice(0, 400);
+      if ((key === "description" || key === "og:description") && content && content.length >= 10 && description === null) description = content.slice(0, 400);
+      if (key === "og:site_name" && content && !siteName) siteName = content.trim().slice(0, 120) || null;
     }
     if (!closing && name === "a") {
       const href = attribute(tag, "href");
@@ -116,7 +118,7 @@ export function htmlToText(html: string): { title: string | null; description: s
     .replace(/ ?\n ?/g, "\n")
     .replace(/\n\s*\n+/g, "\n")
     .trim();
-  return { title: title ? decodeEntities(title) : null, description: description ? decodeEntities(description) : null, text: text.slice(0, MAX_PAGE_CHARS), links };
+  return { title: title ? decodeEntities(title) : null, description: description ? decodeEntities(description) : null, siteName: siteName ? decodeEntities(siteName) : null, text: text.slice(0, MAX_PAGE_CHARS), links };
 }
 
 function decodeEntities(value: string): string {
@@ -161,6 +163,8 @@ export async function readWebsite(url: string): Promise<Evidence> {
   if (home.status >= 400 || !/html|text/i.test(home.contentType)) return evidence;
   const parsed = htmlToText(home.body);
   const origin = new URL(home.finalUrl).origin;
+  evidence.siteTitle = parsed.title;
+  evidence.siteName = parsed.siteName;
   evidence.subject.name = parsed.title?.split(/\s[|\-–:]\s/)[0]?.trim().slice(0, 80) ?? null;
   evidence.blocks.push({ label: `Homepage ${home.finalUrl}${parsed.title ? ` (title: ${parsed.title})` : ""}`, text: [parsed.description, parsed.text].filter(Boolean).join("\n") });
 

@@ -123,3 +123,16 @@ describe("secondary call to action", () => {
     if (!result.ok) expect(result.errors.join(" ")).toMatch(/go together/);
   });
 });
+
+describe("google settings", () => {
+  it("is off by default and fills its wording when turned on", async () => {
+    const { readFileSync } = await import("node:fs");
+    const path = await import("node:path");
+    const raw = readFileSync(path.join(__dirname, "../../examples/desk-job-energy-plan.yaml"), "utf8");
+    const off = parseSettings(raw);
+    expect(off.ok && off.settings.google.enabled).toBe(false);
+    const on = parseSettings(`${raw}\ngoogle:\n  enabled: true\n  country: US\n`);
+    if (!on.ok) throw new Error(on.errors.join("; "));
+    expect(on.settings.google).toMatchObject({ enabled: true, country: "us", title: "What people see when they search for you", afterSection: 1 });
+  });
+});

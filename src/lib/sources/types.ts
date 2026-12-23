@@ -9,8 +9,8 @@ export interface EvidenceBlock {
 export interface Evidence {
   source: SourceType;
   url: string;
-  /** Who the report is about, as the source states it. */
-  subject: { name: string | null; handle: string | null };
+  /** Who the report is about, as the source states it. headline/company come from a LinkedIn profile when there is one. */
+  subject: { name: string | null; handle: string | null; headline?: string | null; company?: string | null };
   /** Short, already-verified facts ("Subscribers: 12.4K"). */
   facts: string[];
   blocks: EvidenceBlock[];
@@ -21,6 +21,51 @@ export interface Evidence {
   apifyRunIds: string[];
   /** How much there was to work with; "none" fails the report before the AI call. */
   strength: "rich" | "thin" | "none";
+  /** Every business named on the profile (current roles first), so the Google search can pick the one that matches the website. */
+  companies?: string[];
+  /** The <title> of the website that was read, for the same purpose. */
+  siteTitle?: string | null;
+  /** The name the website gives itself (og:site_name), often the business name when the title is all keywords. */
+  siteName?: string | null;
+  /** Every link the main source publishes (profile buttons, Featured, About), for the link check. */
+  publishedLinks?: string[];
+  /** Links on their profile or site that don't load, and whether their website only loads without https. */
+  linkHealth?: LinkHealth;
+  /** The first page of a Google search for them, when the settings turn it on. */
+  search?: GoogleRead | null;
+}
+
+export interface LinkHealth {
+  /** Links that point nowhere: no such site, or the page is gone (404/410). */
+  dead: { url: string; reason: "no_such_site" | "page_gone" | "does_not_answer" }[];
+  /** Their website only loads over plain http, so browsers mark it "Not secure". */
+  insecureSite: string | null;
+}
+
+export interface SearchResult {
+  position: number;
+  title: string;
+  url: string;
+  host: string;
+  /** Names the reader or their business, judged in code from the title, address and snippet. */
+  theirs: boolean;
+}
+
+export interface GoogleRead {
+  query: string;
+  checkedAt: string;
+  results: SearchResult[];
+  /** How many first-page results are about them. */
+  theirsCount: number;
+  /** Google's AI answer above the results, when one showed, and whether it names them. */
+  aiOverview: { mentionsThem: boolean; text: string } | null;
+  /**
+   * True when the page looks unreliable: none of it is theirs although their own website loads.
+   * A business with a working site nearly always shows up for its own name, and the search
+   * provider sometimes returns a page of unrelated results. Such a read is kept for the owner
+   * but left out of the report.
+   */
+  unreliable?: boolean;
 }
 
 export function emptyEvidence(source: SourceType, url: string): Evidence {

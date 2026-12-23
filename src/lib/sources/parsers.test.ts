@@ -112,6 +112,15 @@ describe("profileLinks", () => {
   });
   it("returns nothing for a profile with no links", async () => {
     const { profileLinks } = await import("./linkedin");
-    expect(profileLinks({ about: "Dermatologist in Franklin." })).toEqual({ website: null, channels: [] });
+    expect(profileLinks({ about: "Dermatologist in Franklin." })).toEqual({ website: null, channels: [], all: [] });
+  });
+});
+
+describe("htmlToText site name", () => {
+  it("reads og:site_name even after the description", async () => {
+    const { htmlToText } = await import("./website");
+    const out = htmlToText('<html><head><title>Plastic Surgery Riverton, OH</title><meta name="description" content="Plastic surgery and med spa in Riverton."><meta property="og:site_name" content="Bright Lane Aesthetics Total Skin Center"></head><body>Hi</body></html>');
+    expect(out.siteName).toBe("Bright Lane Aesthetics Total Skin Center");
+    expect(out.description).toBe("Plastic surgery and med spa in Riverton.");
   });
 });

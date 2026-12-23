@@ -1,8 +1,10 @@
 import type { Settings } from "../settings";
 import { normalizeInstagram, normalizeWebsite, normalizeYouTube } from "../source-urls";
+import { pickBusiness, readGoogle } from "./google";
 import { readInstagram } from "./instagram";
+import { checkLinkHealth, linkHealthFacts } from "./links";
 import { readLinkedIn } from "./linkedin";
-import type { Evidence } from "./types";
+import type { Evidence, GoogleRead } from "./types";
 import { gradeStrength } from "./types";
 import { readWebsite } from "./website";
 import { readYouTube } from "./youtube";
@@ -11,6 +13,8 @@ import { readYouTube } from "./youtube";
 export interface EvidenceHints {
   website?: string | null;
   youtube?: string | null;
+  /** The exact words to search Google for, when the owner knows better than the profile (a practice name). */
+  searchFor?: string | null;
 }
 
 function tryNormalize(fn: (raw: string) => string, raw: string | null | undefined): string | null {
@@ -47,19 +51,45 @@ export async function gatherEvidence(settings: Settings, url: string, hints: Evi
 
   // 1. The website: the one the owner typed, else the one the profile links. Free, plain fetch.
   const site = type === "website" ? null : tryNormalize(normalizeWebsite, hints.website) ?? (alsoReadWebsite ? tryNormalize(normalizeWebsite, evidence.linkedWebsite) : null);
-  if (site) {
+  const addSite = async (address: string): Promise<boolean> => {
     try {
-      const extra = await readWebsite(site);
-      if (extra.blocks.length) {
-        evidence.facts.push(...extra.facts.map((fact) => `Their website: ${fact}`));
-        evidence.blocks.push(...extra.blocks.slice(0, 3).map((block) => ({ label: `Their website, ${block.label}`, text: block.text.slice(0, 3000) })));
-        evidence.linkedWebsite = site;
-        extra.linkedChannels.forEach((c) => channels.add(c));
-      }
+      const extra = await readWebsite(address);
+      if (!extra.blocks.length) return false;
+      evidence.facts.push(...extra.facts.map((fact) => `Their website: ${fact}`));
+      evidence.blocks.push(...extra.blocks.slice(0, 3).map((block) => ({ label: `Their website, ${block.label}`, text: block.text.slice(0, 3000) })));
+      evidence.linkedWebsite = address;
+      evidence.siteTitle = extra.siteTitle ?? null;
+      evidence.siteName = extra.siteName ?? null;
+      extra.linkedChannels.forEach((c) => channels.add(c));
+      return true;
     } catch {
       // A site that won't load is not a reason to fail the report.
+      return false;
     }
-  }
+  };
+  const siteRead = site ? await addSite(site) : false;
+
+  // 1b. Link check (free): every link they publish, plus whether their website loads over https.
+  // A site that only loads over http is read that way, so the report can still use it.
+  const ownSite = type === "website" ? url : site;
+  const health = await checkLinkHealth([...(evidence.publishedLinks ?? []), ...(site ? [site] : [])], ownSite).catch(() => ({ dead: [], insecureSite: null }));
+  if (site && !siteRead && health.insecureSite) await addSite(health.insecureSite);
+  evidence.linkHealth = health;
+  evidence.facts.push(...linkHealthFacts(health));
+
+  // 1c. Google (under 1 cent, up to a minute), only when the settings turn it on. Runs while the channels below are read.
+  const googleWanted = settings.google?.enabled === true;
+  const googleRun: Promise<{ read: GoogleRead | null; runId: string | null }> = googleWanted
+    ? readGoogle({
+        business:
+          hints.searchFor?.trim() ||
+          pickBusiness({ companies: evidence.companies ?? [], siteTitle: evidence.siteTitle ?? null, siteName: evidence.siteName ?? null, site: evidence.linkedWebsite ?? ownSite, fallback: evidence.subject.company ?? (type === "website" ? evidence.subject.name : null) }),
+        person: type === "linkedin" ? evidence.subject.name : null,
+        linkedinUrl: type === "linkedin" ? url : null,
+        ownSite: evidence.linkedWebsite ?? ownSite,
+        countryCode: settings.google?.country ?? "us",
+      })
+    : Promise.resolve({ read: null, runId: null });
 
   // 2. A YouTube channel: typed, or linked from the profile or site. Free.
   const youtube = type === "youtube" ? null : tryNormalize(normalizeYouTube, hints.youtube) ?? tryNormalize(normalizeYouTube, pick([...channels], /youtube\.com\//i));
@@ -95,8 +125,22 @@ export async function gatherEvidence(settings: Settings, url: string, hints: Evi
   if (others.length) evidence.facts.push(`Other public profiles they link to: ${others.join(", ")}`);
   evidence.linkedChannels = [...channels];
 
+  const google = await googleRun;
+  if (google.runId) evidence.apifyRunIds.push(google.runId);
+  if (google.read && google.read.theirsCount === 0 && evidence.linkedWebsite) google.read.unreliable = true;
+  evidence.search = google.read;
+  if (google.read && !google.read.unreliable) evidence.facts.push(...googleFacts(google.read));
+
   evidence.strength = gradeStrength(evidence);
   return evidence;
+}
+
+/** Plain-words facts about the Google search, for the writer. */
+export function googleFacts(read: GoogleRead): string[] {
+  const facts = [`Google search for "${read.query}": ${read.theirsCount} of the ${read.results.length} first-page results are about them`];
+  read.results.forEach((r) => facts.push(`Google result ${r.position}: "${r.title}" (${r.host})${r.theirs ? ", about them" : ", someone else"}`));
+  if (read.aiOverview) facts.push(`Google showed an AI summary above the results; it ${read.aiOverview.mentionsThem ? "names them" : "does not name them"}: ${read.aiOverview.text.slice(0, 500)}`);
+  return facts;
 }
 
 export function evidenceForPrompt(evidence: Evidence): string {

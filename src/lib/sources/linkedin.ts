@@ -24,6 +24,11 @@ function roleLine(entry: Loose): string | null {
   return [title, company].filter(Boolean).join(" at ") + (duration ? ` (${duration})` : "");
 }
 
+/** The company named on one role entry, in any of the shapes the actor returns. */
+function companyOf(entry: Loose): string | null {
+  return str(entry.companyName) ?? str(obj(entry.company)?.name) ?? (typeof entry.company === "string" ? str(entry.company) : null);
+}
+
 function list(value: unknown): Loose[] {
   return Array.isArray(value) ? value.map(obj).filter((v): v is Loose => Boolean(v)) : [];
 }
@@ -40,7 +45,7 @@ function hostOf(url: string): string | null {
 }
 
 /** Pure: every http(s) link found anywhere on a profile object, deduplicated, shorteners and booking pages dropped. Exported for tests. */
-export function profileLinks(p: Record<string, unknown>): { website: string | null; channels: string[] } {
+export function profileLinks(p: Record<string, unknown>): { website: string | null; channels: string[]; all: string[] } {
   const found: string[] = [];
   const push = (u: unknown) => {
     const v = str(u);
@@ -69,12 +74,12 @@ export function profileLinks(p: Record<string, unknown>): { website: string | nu
   });
   const channels = unique.filter((u) => SOCIAL_HOST.test(hostOf(u) ?? "")).slice(0, 8);
   const website = unique.find((u) => !SOCIAL_HOST.test(hostOf(u) ?? "")) ?? null;
-  return { website, channels };
+  return { website, channels, all: unique.slice(0, 20) };
 }
 
-export function summarizeProfile(raw: unknown): { name: string | null; headline: string | null; facts: string[]; blocks: Evidence["blocks"]; website: string | null; channels: string[] } {
+export function summarizeProfile(raw: unknown): { name: string | null; headline: string | null; company: string | null; companies: string[]; facts: string[]; blocks: Evidence["blocks"]; website: string | null; channels: string[]; links: string[] } {
   const p = obj(raw);
-  if (!p) return { name: null, headline: null, facts: [], blocks: [], website: null, channels: [] };
+  if (!p) return { name: null, headline: null, company: null, companies: [], facts: [], blocks: [], website: null, channels: [], links: [] };
   const first = str(p.firstName);
   const last = str(p.lastName);
   const name = str(p.name) ?? str(p.fullName) ?? (first || last ? [first, last].filter(Boolean).join(" ") : null);
@@ -93,7 +98,9 @@ export function summarizeProfile(raw: unknown): { name: string | null; headline:
     .map((f) => (typeof f === "string" ? str(f) : obj(f) ? str(obj(f)?.title) ?? str(obj(f)?.text) : null))
     .filter(Boolean)
     .slice(0, 6) as string[];
-  const { website, channels } = profileLinks(p);
+  const { website, channels, all } = profileLinks(p);
+  const companies = [...new Set([...current, ...list(p.experience)].map(companyOf).filter((c): c is string => Boolean(c)))].slice(0, 8);
+  const company = companies[0] ?? null;
 
   const facts: string[] = [];
   if (name) facts.push(`Name: ${name}`);
@@ -116,7 +123,7 @@ export function summarizeProfile(raw: unknown): { name: string | null; headline:
   if (experience.length) blocks.push({ label: "Experience, most recent first", text: experience.map((e) => `- ${e}`).join("\n") });
   if (education.length) blocks.push({ label: "Education", text: education.map((e) => `- ${e}`).join("\n") });
   if (skills.length) blocks.push({ label: "Skills listed", text: skills.join(", ") });
-  return { name, headline, facts, blocks, website, channels };
+  return { name, headline, company, companies, facts, blocks, website, channels, links: all };
 }
 
 export function summarizePosts(items: unknown[]): string[] {
@@ -149,10 +156,14 @@ export async function readLinkedIn(profileUrl: string, maxPosts: number): Promis
     evidence.apifyRunIds.push(profile.value.runId);
     const summary = summarizeProfile(profile.value.items[0]);
     evidence.subject.name = summary.name;
+    evidence.subject.headline = summary.headline;
+    evidence.subject.company = summary.company;
+    evidence.companies = summary.companies;
     evidence.facts.push(...summary.facts);
     evidence.blocks.push(...summary.blocks);
     evidence.linkedWebsite = summary.website;
     evidence.linkedChannels = summary.channels;
+    evidence.publishedLinks = summary.links;
   }
   if (posts.status === "fulfilled" && posts.value) {
     evidence.apifyRunIds.push(posts.value.runId);

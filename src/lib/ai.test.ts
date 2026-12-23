@@ -24,7 +24,7 @@ describe("buildUserPrompt", () => {
 
   it("includes lens, numbered sections, notes and evidence in that order", () => {
     const prompt = buildUserPrompt(parsed.settings, evidence, ["I travel twice a month"]);
-    const order = ["QUESTIONS THE REPORT ANSWERS", "SECTIONS TO WRITE", "CONVERSATION NOTES", "EVIDENCE"].map((m) => prompt.indexOf(m));
+    const order = ["QUESTIONS THE REPORT ANSWERS", "SECTIONS TO WRITE", "WHAT THE READER TOLD THE OWNER", "EVIDENCE (public"].map((m) => prompt.indexOf(m));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(prompt).toContain('1. "What your role asks of your body" (style: paragraph)');
@@ -32,7 +32,16 @@ describe("buildUserPrompt", () => {
     expect(prompt).toContain("Headline: VP of Sales");
   });
 
-  it("leaves out the notes block when there are none", () => {
-    expect(buildUserPrompt(parsed.settings, evidence, [])).not.toContain("CONVERSATION NOTES");
+  it("leaves out the notes blocks when there are none", () => {
+    const prompt = buildUserPrompt(parsed.settings, evidence, []);
+    expect(prompt).not.toContain("WHAT THE READER TOLD THE OWNER");
+    expect(prompt).not.toContain("WHAT THE OWNER NOTICED");
+    expect(prompt).not.toContain("CONTEXT FOR THE WRITER");
+  });
+
+  it("puts each kind of note under its own heading", () => {
+    const prompt = buildUserPrompt(parsed.settings, evidence, { fromProspect: ["I travel twice a month"], observed: ["The booking page has no online form"], internal: ["An agency runs their Instagram"] });
+    expect(prompt.indexOf("WHAT THE OWNER NOTICED")).toBeLessThan(prompt.indexOf("The booking page has no online form"));
+    expect(prompt.indexOf("CONTEXT FOR THE WRITER")).toBeLessThan(prompt.indexOf("An agency runs their Instagram"));
   });
 });

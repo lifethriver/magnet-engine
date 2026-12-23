@@ -52,11 +52,30 @@ On the **Build reports** tab, paste up to 10 prospect links (one per line) and c
 
 The report starts from the one link you gave it, then follows what that page links to: the business website (free), a YouTube channel (free) and a public Instagram profile (under a cent), and it names any other profiles it saw (Facebook, TikTok, X). That's what makes a report specific to one person instead of generic. If a prospect's profile doesn't link their website or channel, open **Build reports**, expand **Point it at their website or YouTube channel**, and type them in; that build reads them too.
 
+Every build also checks the links the prospect publishes on their profile, and whether their website loads with the secure "https" padlock. A link that goes nowhere, or a website browsers label "Not secure", becomes the first finding and the first step of the plan. Big social sites are never checked (they turn automated visitors away), and a site that only refuses robots is never reported as broken.
+
+Doctors are always addressed as "Dr." plus their last name (from credentials like MD, DO, DDS, DMD or DC on the profile, or a title like surgeon, dermatologist or chiropractor), never by first name. Use `{name}` in `reportHeadline` to greet the reader, for example `"{name}, here's your Practice Reach Snapshot"`.
+
+### Optional: what people see on Google
+
+Add this to your settings to search Google for each prospect's business and show the first page as its own section, marked "You" or "Someone else," with a short note under it:
+
+```yaml
+google:
+  enabled: true
+  country: us
+  title: "What people see when they search for you"
+  intro: "Most people look a business up before they get in touch. Here's your first page."
+  afterSection: 1   # shown after section 1; 0 puts it first
+```
+
+It searches the business whose name matches their website address (or the name the website gives itself), else their current role's company, else their full name. When you know better, type the exact phrase in **Google search** on the Build tab (for example the practice name and city). It costs under 1 cent per report on Apify and adds up to a minute. Read that section before you send a report. When none of the results are theirs even though their website loads, the search provider most likely returned an unrelated page, so the section is left out of that report and the **Reports** tab tells you; build it again with a more exact phrase.
+
 Your button box can carry a quieter second step for readers who aren't ready for the first one (a free guide, your newsletter): add `secondaryText`, `secondaryButtonText` and `secondaryUrl` under `cta:` in your settings.
 
 ## The four ways to use your magnet
 
-1. **Sent links (the main way).** Build a report ahead of time on the **Build reports** tab, check it, then send the link in your DM or email. The prospect sees a finished report with no forms. You can add up to 3 notes from your conversation with them (for example, their answers to 3 quick questions), and the report uses them.
+1. **Sent links (the main way).** Build a report ahead of time on the **Build reports** tab, check it, then send the link in your DM or email. The prospect sees a finished report with no forms. You can add three kinds of notes, up to 3 of each: **what they told you** (their own words; the report may say "you mentioned..."), **what you noticed** (your own findings about their page; the report tells them as its own finding, "When we looked at your booking page..."), and **context for the writer** (shapes the advice, never appears). None of the notes are ever sent to the prospect's browser.
 2. **Pre-filled links.** On the **Pre-filled links** tab, paste prospect links to get links to your magnet with their page already filled in. Nothing is built or spent until they open it and click your button. These links also skip the email opt-in.
 3. **Live page.** Share `your-magnet.netlify.app` (or add `?url=` with their link). Anyone can paste their own link and watch their report build.
 4. **Public mode.** Set `publicMode: optIn: true` in your settings to ask for first name and email before the report. Each lead appears on the **Leads** tab and, if you add `crmWebhookUrl`, is sent to your CRM (GoHighLevel inbound webhook, Zapier, Make, or Kit and Beehiiv through Zapier). The webhook receives `firstName`, `email`, `magnet`, `sourceUrl`, `reportUrl` and `createdAt`.
@@ -79,6 +98,9 @@ These were real runs on the engine, on Apify's Free plan and Claude Sonnet 5.5 (
 | YouTube channel | $0 (read directly) | $0.020 to $0.024 | **about $0.02** | 14 seconds |
 | LinkedIn profile + 5 posts | $0.014 | about $0.02 | **about $0.035** | 16 to 18 seconds |
 | Instagram profile (public only) | $0.0026 | about $0.017 | **about $0.02** | 16 seconds |
+| Google search (optional add-on, 2026-12-23) | under $0.01 | | **adds under $0.01** | adds up to a minute |
+
+A full Practice Reach Snapshot (LinkedIn + 5 posts, website, YouTube, Google search, 6 sections) measured $0.08 in total and 83 to 107 seconds on 2026-12-23.
 
 LinkedIn and Instagram are "paid sources": Apify charges per profile ($0.004 for a LinkedIn profile plus $0.002 per post read, $0.0026 per Instagram profile). Apify's free $5 monthly credit covers roughly 350 LinkedIn reports or 1,900 Instagram reports. Reading more LinkedIn posts (`linkedinPosts`, up to 30) raises the cost by $0.002 each. Website and YouTube reads are free.
 
@@ -122,6 +144,7 @@ Plain Next.js 16 (App Router) on Netlify through the OpenNext adapter (zero conf
 - **Secrets and limits:** `secret/signing` is a random 32-byte key the site creates on first use (`onlyIfNew`) and uses for pre-filled link signatures, job signatures and hashed visitor IPs; nothing is derived from `ADMIN_PASSWORD` (minimum 12 characters). Visitor limits key IPv6 by /64. Opt-ins have their own limit (3 per 10 minutes, 10 per day per visitor), taken before a lead is saved or sent. Admin sign-in allows 10 wrong passwords per visitor and 50 site-wide per 15 minutes.
 - **Cleanup:** `netlify/functions/cleanup.mts` runs daily and deletes reports and leads older than `keepReportsDays`, plus old counters.
 - **Sources:** `src/lib/sources/`. Website (`safe-fetch.ts`: http/https only, default ports, the name is resolved once, every address is checked against a `node:net` BlockList of private, loopback, link-local, CGNAT, multicast, reserved, NAT64, 6to4, Teredo and IPv4-mapped ranges, and the connection is pinned to the checked address with a custom `lookup`, on every redirect hop; HTML is stripped in one linear pass), YouTube (Videos page; the public `feeds/videos.xml` feed is used when it answers, and it returned 404 on 2026-11-06), LinkedIn (`harvestapi~linkedin-profile-scraper` + `harvestapi~linkedin-profile-posts`), Instagram (`apify~instagram-profile-scraper`, read 4 of 4 public business accounts in testing, 5 to 19 seconds).
+- **Checks and search (2026-12-23):** `src/lib/sources/links.ts` (dead links and http-only sites, free; only DNS failures, 404/410 and two non-answers count), `src/lib/sources/google.ts` (`apify~google-search-scraper`, ported from the Shortlist Report with its strict "theirs" matching; `pickBusiness` chooses what to search; a read with 0 theirs while their site loads is marked `unreliable` and hidden), `src/lib/address.ts` ("Dr. <Last>" decided in code). Admin build and rebuild accept `notes`, `observed`, `internal` (lists, up to 3 each), `website`, `youtube` and `searchFor`; on rebuild each one given replaces the stored value and omitted keeps it.
 - **AI:** `src/lib/ai.ts`, raw HTTP to `/v1/messages` with `anthropic-version: 2026-10-21`, a JSON schema in `output_config.format`, effort `medium`, and server-side refusal fallback on Sonnet/Opus. A sentence filter removes anything that describes the process. Override the model with the optional `AI_MODEL` env var.
 - **Settings:** `src/lib/settings.ts` (zod, strict, friendly errors). `npm run check-settings -- examples/*.yaml` validates blocks; a unit test keeps the three blocks in `IDEA-GENERATOR.md` and `examples/` valid and identical.
 - **Deploy button:** the public template repo is https://github.com/lifethriver/magnet-engine. The button URL is `https://app.netlify.com/start/deploy?repository=https://github.com/lifethriver/magnet-engine`; `netlify.toml` `[template.environment]` makes Netlify ask for the three keys (each value is the hint label shown next to the box, never a default).

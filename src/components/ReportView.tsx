@@ -1,6 +1,7 @@
 import type { ReportRecord } from "@/lib/reports";
 import { fillName, type Settings } from "@/lib/settings";
 import type { WrittenSection } from "@/lib/ai";
+import type { GoogleRead } from "@/lib/sources/types";
 import { CtaButton } from "./CtaButton";
 
 /**
@@ -13,6 +14,10 @@ export function ReportView({ settings, record, path }: { settings: Settings; rec
   const result = record.result;
   if (!result) return null;
   const headline = fillName(settings.wording.reportHeadline, result.readerName);
+  // The Google section sits after the section the settings name (0 = before the first). Older reports have no search.
+  const search = settings.google.enabled && result.search && !result.search.unreliable && result.search.results.length > 0 ? result.search : null;
+  const after = Math.min(settings.google.afterSection, result.sections.length);
+  const searchBlock = search ? <SearchBlock title={settings.google.title} intro={settings.google.intro ?? null} search={search} note={result.searchNote ?? null} /> : null;
   return (
     <main className="mx-auto w-full max-w-3xl px-5 py-10">
       <p className="text-sm font-semibold uppercase tracking-wide text-brand">{settings.name}</p>
@@ -21,8 +26,12 @@ export function ReportView({ settings, record, path }: { settings: Settings; rec
       {result.opening && <p className="mt-6 text-lg leading-relaxed">{result.opening}</p>}
 
       <div className="mt-10 space-y-8">
+        {after === 0 && searchBlock}
         {result.sections.map((section, index) => (
-          <SectionBlock key={`${index}-${section.title}`} section={section} number={index + 1} />
+          <div key={`${index}-${section.title}`} className="space-y-8">
+            <SectionBlock section={section} number={index + 1} />
+            {index + 1 === after && searchBlock}
+          </div>
         ))}
       </div>
 
@@ -83,6 +92,31 @@ function SectionBlock({ section, number }: { section: WrittenSection; number: nu
           ))}
         </ol>
       )}
+    </section>
+  );
+}
+
+/** Fixed layout around the AI's note: the first-page results (title and host only) and how many are theirs. */
+function SearchBlock({ title, intro, search, note }: { title: string; intro: string | null; search: GoogleRead; note: string | null }) {
+  return (
+    <section className="rounded-2xl border border-line p-6">
+      <h2 className="text-xl font-bold">{title}</h2>
+      {intro && <p className="mt-3 text-mute">{intro}</p>}
+      <p className="mt-4 text-lg font-semibold">
+        {search.theirsCount} of the {search.results.length} first-page results for &ldquo;{search.query}&rdquo; are about you.
+      </p>
+      <ol className="mt-4 space-y-2">
+        {search.results.map((r) => (
+          <li key={`${r.position}-${r.url}`} className="flex items-start justify-between gap-4 rounded-xl bg-soft px-4 py-3">
+            <span className="min-w-0">
+              <span className="block font-medium">{r.title || r.host}</span>
+              <span className="block text-sm text-mute">{r.host}</span>
+            </span>
+            <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold ${r.theirs ? "bg-brand text-brand-ink" : "bg-line text-mute"}`}>{r.theirs ? "You" : "Someone else"}</span>
+          </li>
+        ))}
+      </ol>
+      {note && <p className="mt-4 leading-relaxed">{note}</p>}
     </section>
   );
 }
