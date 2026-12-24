@@ -49,6 +49,62 @@ function hostOf(url: string): string {
 
 type Loose = Record<string, unknown>;
 
+/** Path words that are part of a social site's own layout, never somebody's handle. */
+const LAYOUT = new Set(["in", "company", "school", "showcase", "pages", "pg", "people", "channel", "c", "user", "p", "reel", "reels", "watch", "shorts", "groups", "events", "profile.php", "hashtag", "explore", "stories", "posts", "videos", "status", "share", "home", "search"]);
+
+const squash = (text: string) => norm(text).replace(/ /g, "");
+
+/** Pure: the handle a social address belongs to ("facebook.com/brightlaneaestheticsriverton/posts/1" -> "brightlaneaestheticsriverton"), else null. Exported for tests. */
+export function socialHandle(url: string): string | null {
+  const host = hostOf(url);
+  if (!SOCIAL.test(host)) return null;
+  let path: string;
+  try {
+    path = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`).pathname;
+  } catch {
+    return null;
+  }
+  for (const raw of path.split("/")) {
+    let segment = raw;
+    try {
+      segment = decodeURIComponent(raw);
+    } catch {
+      // Keep the raw segment.
+    }
+    segment = segment.replace(/^@/, "").toLowerCase();
+    if (!segment || LAYOUT.has(segment)) continue;
+    const handle = squash(segment);
+    return handle.length >= 3 ? handle : null;
+  }
+  return null;
+}
+
+/**
+ * Pure: names that certainly belong to them, squashed to letters and digits:
+ * their website's address ("brightlaneaesthetics" for brightlaneaesthetics.com), their
+ * LinkedIn handle, and the handle of every channel they link to. A social
+ * result under one of these handles is theirs even when its title doesn't
+ * spell the business name ("Bright Lane (@brightlaneaestheticsriverton)").
+ */
+export function ownHandles(input: { ownSite: string | null; linkedinUrl: string | null; channels?: string[] }): string[] {
+  const keys = new Set<string>();
+  const site = input.ownSite ? hostOf(input.ownSite) : "";
+  if (site && !DIRECTORY.test(site) && !SOCIAL.test(site)) keys.add(site.split(".").slice(0, -1).join("").replace(/[^a-z0-9]/g, ""));
+  const slug = input.linkedinUrl?.match(/\/in\/([^/?#]+)/i)?.[1];
+  if (slug) keys.add(squash(slug));
+  for (const channel of input.channels ?? []) {
+    const handle = socialHandle(channel);
+    if (handle) keys.add(handle);
+  }
+  // Short handles ("abc") match too much to trust.
+  return [...keys].filter((key) => key.length >= 6);
+}
+
+/** True when a handle is one of theirs, or one of theirs with a place or word added ("brightlaneaesthetics" + "riverton"). */
+function handleIsTheirs(handle: string, keys: string[]): boolean {
+  return keys.some((key) => handle === key || (key.length >= 8 && handle.startsWith(key)));
+}
+
 /**
  * Pure: one results page → the read. `business` is the searched name, `person`
  * the reader's own name, `ownSite` the website the build read (results there
@@ -60,7 +116,7 @@ type Loose = Record<string, unknown>;
  * name appears in order, a web address must spell the whole name, and a
  * person needs both first and last name.
  */
-export function summarizeSerp(page: Loose, ctx: { query: string; business: string | null; person: string | null; linkedinUrl: string | null; ownSite: string | null; now: Date }): GoogleRead {
+export function summarizeSerp(page: Loose, ctx: { query: string; business: string | null; person: string | null; linkedinUrl: string | null; ownSite: string | null; channels?: string[]; now: Date }): GoogleRead {
   const businessTokens = ctx.business ? nameTokens(ctx.business) : [];
   const businessPhrase = ctx.business ? norm(ctx.business).replace(/^the /, "") : "";
   const personTokens = ctx.person ? nameTokens(ctx.person.replace(/^dr\.?\s+/i, "")) : [];
@@ -68,7 +124,23 @@ export function summarizeSerp(page: Loose, ctx: { query: string; business: strin
   const site = ctx.ownSite ? hostOf(ctx.ownSite) : "";
   const siteCounts = Boolean(site) && !DIRECTORY.test(site) && !SOCIAL.test(site);
 
-  const namesBusiness = (text: string) => businessTokens.length > 0 && businessPhrase.length > 3 && ` ${norm(text)} `.includes(` ${businessPhrase} `);
+  const keys = ownHandles({ ownSite: ctx.ownSite, linkedinUrl: ctx.linkedinUrl, channels: ctx.channels });
+  // The leading words of the searched name that spell one of their handles: a search for
+  // "Bright Lane Aesthetics Riverton" also credits a page titled just "Bright Lane Aesthetics".
+  const words = businessPhrase.split(" ").filter(Boolean);
+  let corePhrase = "";
+  for (let n = 1; n < words.length && !corePhrase; n++) {
+    const prefix = words.slice(0, n).join(" ");
+    if (keys.includes(prefix.replace(/ /g, ""))) corePhrase = prefix;
+  }
+  const phrases = [businessPhrase, corePhrase].filter((phrase) => phrase.length > 3);
+  const namesBusiness = (text: string) => businessTokens.length > 0 && phrases.some((phrase) => ` ${norm(text)} `.includes(` ${phrase} `));
+  // On a social site, the account it sits under, plus any "@handle" its title or snippet names.
+  const onOwnSocial = (url: string, host: string, text: string) => {
+    if (!SOCIAL.test(host) || keys.length === 0) return false;
+    const handles = [socialHandle(url), ...[...text.matchAll(/@([a-z0-9._]{3,40})/gi)].map((m) => squash(m[1]))].filter((h): h is string => Boolean(h));
+    return handles.some((handle) => handleIsTheirs(handle, keys));
+  };
   const ownHost = (host: string) => {
     if (businessTokens.length === 0 || DIRECTORY.test(host) || SOCIAL.test(host)) return false;
     const squashed = host.split(".").slice(0, -1).join("").replace(/[^a-z0-9]/g, "");
@@ -87,7 +159,7 @@ export function summarizeSerp(page: Loose, ctx: { query: string; business: strin
     const blob = `${title} ${description} ${host}`;
     const isOwnProfile = Boolean(slug && /linkedin\.com$/.test(host) && url.toLowerCase().includes(`/in/${slug}`));
     const onOwnSite = siteCounts && (host === site || host.endsWith(`.${site}`));
-    const theirs = isOwnProfile || onOwnSite || ownHost(host) || namesBusiness(blob) || namesPerson(blob);
+    const theirs = isOwnProfile || onOwnSite || ownHost(host) || onOwnSocial(url, host, `${title} ${description}`) || namesBusiness(blob) || namesPerson(blob);
     results.push({ position: typeof r.position === "number" ? r.position : results.length + 1, title: title.slice(0, 200), url: url.slice(0, 500), host, theirs });
     if (results.length >= 10) break;
   }
@@ -142,7 +214,7 @@ export function searchQuery(business: string | null, person: string | null): str
 }
 
 /** Never throws: no token, a slow run or an empty page all come back as null. */
-export async function readGoogle(input: { business: string | null; person: string | null; linkedinUrl: string | null; ownSite: string | null; countryCode: string }, now = new Date()): Promise<{ read: GoogleRead | null; runId: string | null }> {
+export async function readGoogle(input: { business: string | null; person: string | null; linkedinUrl: string | null; ownSite: string | null; channels?: string[]; countryCode: string }, now = new Date()): Promise<{ read: GoogleRead | null; runId: string | null }> {
   const query = searchQuery(input.business, input.person);
   if (!query || !process.env.APIFY_TOKEN?.trim()) return { read: null, runId: null };
   try {
@@ -153,7 +225,7 @@ export async function readGoogle(input: { business: string | null; person: strin
     );
     const page = run.items[0];
     if (!page || typeof page !== "object") return { read: null, runId: run.runId };
-    return { read: summarizeSerp(page, { query, business: input.business && !NOT_A_BUSINESS.test(input.business.trim()) ? input.business : null, person: input.person, linkedinUrl: input.linkedinUrl, ownSite: input.ownSite, now }), runId: run.runId };
+    return { read: summarizeSerp(page, { query, business: input.business && !NOT_A_BUSINESS.test(input.business.trim()) ? input.business : null, person: input.person, linkedinUrl: input.linkedinUrl, ownSite: input.ownSite, channels: input.channels, now }), runId: run.runId };
   } catch (err) {
     // Log the code only, never the query (it's a person's name).
     console.error(`google read skipped: ${err instanceof Error ? err.message : "error"}`);

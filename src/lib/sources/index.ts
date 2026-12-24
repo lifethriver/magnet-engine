@@ -87,6 +87,7 @@ export async function gatherEvidence(settings: Settings, url: string, hints: Evi
         person: type === "linkedin" ? evidence.subject.name : null,
         linkedinUrl: type === "linkedin" ? url : null,
         ownSite: evidence.linkedWebsite ?? ownSite,
+        channels: [...channels],
         countryCode: settings.google?.country ?? "us",
       })
     : Promise.resolve({ read: null, runId: null });
